@@ -264,9 +264,11 @@ test("reset and delete require confirmation and preserve neighboring settings", 
   assert.equal(plugin.settings.rules[1].folders.length,0);
   assert.deepEqual(structuredClone(plugin.settings.rules[0]),custom);
   find(".ati-delete").click();
+  assert.ok(find("dialog button.mod-warning"));
   find("dialog button").click();
   assert.equal(plugin.settings.rules.length,2);
   find(".ati-delete").click();
+  assert.ok(find("dialog button.mod-warning"));
   find("dialog button:last-child").click();
   await plugin.flushSettings();
   assert.equal(writes.at(-1).rules.length,1);
@@ -474,12 +476,9 @@ test("modern searchable sections preserve legacy controls and update after sorti
   assert.equal(ui.querySelectorAll(".ati-rule")[1].dataset.expanded,"true");
   await plugin.flushSettings();
   assert.equal(writes[0].rules[1].id,"images");
-  Control.prototype.setDestructive = function() { return this.setClass("modern-destructive"); };
-  try {
-    find(".ati-reset").click();
-    assert.ok(find("dialog .modern-destructive"));
-    find("dialog button").click();
-  } finally { delete Control.prototype.setDestructive; }
+  find(".ati-reset").click();
+  assert.ok(find("dialog button.mod-warning"));
+  find("dialog button").click();
 });
 test("malformed API responses do not write settings or crash the picker", async () => {
   const {writes} = await show(null);

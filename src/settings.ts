@@ -394,9 +394,7 @@ export class AttachmentTypeIconsSettingTab extends PluginSettingTab {
 		new Setting(modal.contentEl)
 			.addButton(b => b.setButtonText(this.t("cancel")).onClick(() => modal.close()))
 			.addButton(b => {
-				b.setButtonText(action);
-				if (typeof b.setDestructive === "function") b.setDestructive();
-				else b.setClass("mod-warning");
+				b.setButtonText(action).setClass("mod-warning");
 				b.onClick(() => {
 					modal.close();
 					const rules = this.plugin.settings.rules;
