@@ -1,9 +1,10 @@
 {
   "name": "attachment-type-icons",
-  "version": "1.3.3",
+  "version": "1.3.4",
   "description": "Configurable file-type icons for Obsidian attachment links.",
   "main": "main.js",
   "scripts": {
+    "lint": "eslint . --max-warnings 0",
     "test": "node --test tests/plugin.cjs",
     "dev": "node esbuild.config.mjs",
     "build": "node esbuild.config.mjs production",
@@ -18,8 +19,19 @@
   "devDependencies": {
     "@types/node": "^22.0.0",
     "esbuild": "^0.25.0",
-    "linkedom": "^0.18.12",
-    "obsidian": "latest",
-    "typescript": "^5.7.0"
+    "eslint": "^9.39.5",
+    "eslint-plugin-obsidianmd": "^0.6.0",
+    "linkedom": "^0.18.15",
+    "obsidian": "^1.16.0",
+    "typescript": "^5.7.0",
+    "typescript-eslint": "^8.79.0"
+  },
+  "overrides": {
+    "eslint-plugin-n": {
+      "minimatch": "^11.0.31"
+    },
+    "linkedom": {
+      "htmlparser2": "^12.0.0"
+    }
   }
 }

@@ -58,7 +58,7 @@ export default class AttachmentTypeIconsPlugin extends Plugin {
 		window.clearTimeout(this.timer);
 		if (!this.dirty) return this.pending;
 		this.dirty = false;
-		const snapshot = JSON.parse(JSON.stringify(this.settings));
+		const snapshot = structuredClone(this.settings);
 		this.pending = this.pending.then(() => this.saveData(snapshot)).catch(() => {
 			new Notice(getLanguage().startsWith("ko") ? "아이콘 설정 저장에 실패했습니다." : "Could not save icon settings.");
 		});
@@ -73,7 +73,7 @@ export default class AttachmentTypeIconsPlugin extends Plugin {
 	onunload(): void {
 		this.stopped = true;
 		void this.flushSettings();
-		const documents = new Set<Document>([document]);
+		const documents = new Set<Document>([activeDocument]);
 		this.forEachView(view => documents.add(view.contentEl.ownerDocument));
 		for (const doc of documents) this.removeIcons(doc);
 	}

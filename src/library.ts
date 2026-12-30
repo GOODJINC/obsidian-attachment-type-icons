@@ -24,7 +24,7 @@ const numeric = new Set("cx cy r rx ry x y x1 y1 x2 y2 width height opacity fill
 
 function allowed(name: string, value: string): boolean {
 	if (numeric.has(name)) return /^[0-9.+-]+$/.test(value);
-	if (name === "d" || name === "points") return /^[MmZzLlHhVvCcSsQqTtAa0-9eE., +\-]+$/.test(value);
+	if (name === "d" || name === "points") return /^[MmZzLlHhVvCcSsQqTtAa0-9eE., +-]+$/.test(value);
 	if (name === "fill" || name === "stroke") return /^(currentColor|none)$/.test(value);
 	return ["stroke-linecap", "stroke-linejoin", "fill-rule", "clip-rule"].includes(name)
 		&& /^(round|square|butt|miter|bevel|evenodd|nonzero)$/.test(value);
@@ -61,7 +61,7 @@ function colorImage(icon: SavedIcon): boolean {
 	for (const el of Array.from(root.querySelectorAll("*"))) {
 		if (!shapes.has(el.localName) && !effects.has(el.localName)) return false;
 		for (const { name, value } of Array.from(el.attributes)) {
-			if (/^(on|style|href|xmlns)|:/i.test(name) || !/^(?:url\(#[\w.-]+\)|[\w #.,%+\-]*|(?:(?:matrix|translate|rotate|scale|skewX|skewY)\([0-9.eE,+ \-]+\)\s*)+)$/.test(value)) return false;
+			if (/^(on|style|href|xmlns)|:/i.test(name) || !/^(?:url\(#[\w.-]+\)|[\w #.,%+-]*|(?:(?:matrix|translate|rotate|scale|skewX|skewY)\([0-9.eE,+ -]+\)\s*)+)$/.test(value)) return false;
 		}
 	}
 	colors.set(icon, "data:image/svg+xml;charset=utf-8," + encodeURIComponent(xml));
@@ -106,10 +106,23 @@ export function keyword(value: string): string {
 	return Object.hasOwn(words, key) ? words[key] : key;
 }
 
-async function get(path: string) {
+function record(value: unknown): Record<string, unknown> {
+	return value !== null && typeof value === "object" && !Array.isArray(value)
+		? value as Record<string, unknown> : {};
+}
+
+function listOfStrings(value: unknown): string[] {
+	return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : [];
+}
+
+function licenseOf(value: unknown): unknown {
+	return record(record(value).license).spdx;
+}
+
+async function get(path: string): Promise<Record<string, unknown>> {
 	const response = await requestUrl({ url: "https://api.iconify.design/" + path, throw: false });
 	if (response.status !== 200) throw new Error("Iconify unavailable");
-	return response.json;
+	return record(response.json);
 }
 
 let emojiNames: string[] | undefined;
@@ -118,19 +131,19 @@ async function findEmoji(query: string, limit: number): Promise<Map<string, Save
 	// Iconify excludes this collection from /search. Cache only its name index in memory.
 	if (!emojiNames) {
 		const list = await get("collection?prefix=fluent-emoji&info=true");
-		if (list.prefix !== emoji || list.info?.license?.spdx !== "MIT" || !Array.isArray(list.uncategorized)) return found;
-		emojiNames = list.uncategorized.filter((name: unknown) => typeof name === "string" && /^[a-z0-9-]{1,100}$/.test(name));
+		if (list.prefix !== emoji || licenseOf(list.info) !== "MIT" || !Array.isArray(list.uncategorized)) return found;
+		emojiNames = listOfStrings(list.uncategorized).filter(name => /^[a-z0-9-]{1,100}$/.test(name));
 	}
 	const key = query.replace(/\s+/g, "-");
 	const aliases = new Map([["photo","camera"], ["image","picture"], ["document","page"], ["smile","smiling"]]);
-	const names = emojiNames!.filter(name => name.includes(key) || name.includes(aliases.get(key) ?? key))
+	const names = emojiNames.filter(name => name.includes(key) || name.includes(aliases.get(key) ?? key))
 		.sort((a,b) => a.length - b.length).slice(0, limit);
 	if (!names.length) return found;
 	const set = await get(`${emoji}.json?icons=${names.join(",")}`);
 	if (set.prefix !== emoji) return found;
 	for (const name of names) {
-		const item = set.icons?.[name];
-		if (!item || (item.width ?? set.width) !== 32 || (item.height ?? set.height) !== 32) continue;
+		const item = record(record(set.icons)[name]);
+		if (typeof item.body !== "string" || (item.width ?? set.width) !== 32 || (item.height ?? set.height) !== 32) continue;
 		const id = emoji + ":" + name;
 		const icon = { body: item.body, license: "MIT", lastUsed: 0 };
 		if (validIcon(id, icon)) found.set(id, icon);
@@ -166,17 +179,17 @@ async function searchMono(query: string, prefix: string): Promise<Map<string, Sa
 	const data = await get(`search?query=${encodeURIComponent(query)}&prefixes=${prefix}&limit=48`);
 	if (!Array.isArray(data.icons)) throw new Error("Invalid search response");
 	const names: string[] = [];
-	for (const id of data.icons.slice(0, 48)) {
+	for (const id of listOfStrings(data.icons).slice(0, 48)) {
 		if (typeof id === "string" && id.startsWith(prefix + ":") && /^[a-z-]+:[a-z0-9-]{1,100}$/.test(id)) {
 			names.push(id.split(":")[1]);
 		}
 	}
-	if (!names.length || data.collections?.[prefix]?.license?.spdx !== source.license) return found;
+	if (!names.length || licenseOf(record(data.collections)[prefix]) !== source.license) return found;
 	const set = await get(`${prefix}.json?icons=${names.join(",")}`);
 	if (set.prefix !== prefix) return found;
 	for (const name of names) {
-		const item = set.icons?.[name];
-		if (!item || (item.width ?? set.width) !== 24 || (item.height ?? set.height) !== 24) continue;
+		const item = record(record(set.icons)[name]);
+		if (typeof item.body !== "string" || (item.width ?? set.width) !== 24 || (item.height ?? set.height) !== 24) continue;
 		const id = prefix + ":" + name;
 		const icon = { body: item.body, license: source.license, lastUsed: 0 };
 		if (validIcon(id, icon)) found.set(id, icon);

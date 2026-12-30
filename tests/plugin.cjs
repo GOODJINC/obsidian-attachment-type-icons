@@ -13,7 +13,7 @@ const obsidian = {
 const document = { querySelectorAll: () => [] };
 const bundle = { exports: {} };
 vm.runInNewContext(fs.readFileSync("main.js", "utf8"), {
-  DOMParser: require("linkedom").DOMParser, document, module: bundle, require: () => obsidian, window: { setTimeout, clearTimeout }, console
+  structuredClone, activeDocument: document, DOMParser: require("linkedom").DOMParser, document, module: bundle, require: () => obsidian, window: { setTimeout, clearTimeout }, console
 });
 async function setup(data) {
   const plugin = new bundle.exports.default();
@@ -170,12 +170,13 @@ class Control {
   setIcon(icon) { this.inputEl.className = icon; return this; }
   setDisabled(value) { this.inputEl.disabled = value; return this; }
   onClick(fn) { this.inputEl.onclick = fn; return this; }
-  setWarning() { return this; }
+  setClass(cls) { this.inputEl.classList.add(cls); return this; }
   setCta() { return this; }
   addOption() { return this; }
 }
 class Setting {
-  constructor(parent) { this.el = parent.createDiv(); }
+  constructor(parent) { this.settingEl = this.el = parent.createDiv({cls:"setting-item"}); }
+  setClass(cls) { this.el.classList.add(cls); return this; }
   setName(text) { this.el.createSpan({text}); return this; }
   setDesc() { return this; }
   setHeading() { return this; }
@@ -453,4 +454,38 @@ test("licenses start collapsed with offline text and original links", async () =
     assert.match(row.querySelector("a").href,/^https:\/\/github.com\/.+\/blob\/(main|master)\/LICENSE$/);
     assert.ok(row.querySelector(".ati-license").textContent.length > 900);
   }
+});
+test("modern searchable sections preserve legacy controls and update after sorting", async () => {
+  const { plugin, writes } = await show(null);
+  const tab = plugin.tab;
+  const boxes = () => Array.from(ui.querySelectorAll(".ati-box"), box => box.innerHTML);
+  const before = boxes();
+  tab.containerEl.empty();
+  const defs = tab.getSettingDefinitions();
+  assert.equal(defs.length,3);
+  assert.ok(defs[0].aliases.includes("Icon size"));
+  for (const def of defs) def.render(new Setting(tab.containerEl));
+  assert.deepEqual(boxes(),before);
+  assert.equal(writes.length,0);
+  assert.equal(ui.querySelectorAll(".ati-host.ati-spaced").length,2);
+  find(".ati-title").click();
+  assert.equal(find(".ati-rule").dataset.expanded,"true");
+  find(".arrow-down").click();
+  assert.equal(ui.querySelectorAll(".ati-rule")[1].dataset.expanded,"true");
+  await plugin.flushSettings();
+  assert.equal(writes[0].rules[1].id,"images");
+  Control.prototype.setDestructive = function() { return this.setClass("modern-destructive"); };
+  try {
+    find(".ati-reset").click();
+    assert.ok(find("dialog .modern-destructive"));
+    find("dialog button").click();
+  } finally { delete Control.prototype.setDestructive; }
+});
+test("malformed API responses do not write settings or crash the picker", async () => {
+  const {writes} = await show(null);
+  obsidian.requestUrl = async () => ({status:200,json:{icons:[{},null,9,"tabler:photo"],collections:{tabler:null}}});
+  openLibrary(2);
+  await runSearch("photo");
+  assert.equal(find(".ati-pick"),null);
+  assert.equal(writes.length,0);
 });

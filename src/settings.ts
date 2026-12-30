@@ -1,7 +1,7 @@
 import { renderIcon, type SavedIcon } from "./library";
 import { chooseIcon } from "./icons";
 import { placeIcon, priorityHints } from "./display";
-import { Modal, AbstractInputSuggest, App, getLanguage, PluginSettingTab, Setting, TextComponent } from "obsidian";
+import { type SettingDefinitionItem, Modal, AbstractInputSuggest, App, getLanguage, PluginSettingTab, Setting, TextComponent } from "obsidian";
 import type AttachmentTypeIconsPlugin from "./main";
 
 const STRINGS = {
@@ -162,23 +162,57 @@ export class AttachmentTypeIconsSettingTab extends PluginSettingTab {
 		void this.plugin.flushSettings();
 	}
 
+	private typesBox?: HTMLElement;
+
+	getSettingDefinitions(): SettingDefinitionItem[] {
+		this.locale = getLanguage().toLowerCase().startsWith("ko") ? "ko" : "en";
+		if (this.plugin.readOnly) return [{
+			name: this.t("display"),
+			render: setting => { setting.setDesc(this.plugin.recoveryMessage); }
+		}];
+		const sections: [TranslationKey, TranslationKey, TranslationKey[]][] = [
+			["display", "iconPositionDesc", ["iconPosition", "size", "gap", "preview"]],
+			["fileTypes", "priorityHelp", ["addType", "extensions", "folders", "find", "icon"]],
+			["noteLinks", "noteLinksDesc", ["enable", "icon"]]
+		];
+		return sections.map(([title, help, aliases], index) => ({
+			name: this.t(title),
+			aliases: aliases.map(key => this.t(key)),
+			render: setting => {
+				const host = setting.settingEl;
+				host.empty();
+				host.classList.add("ati-host");
+				host.classList.toggle("ati-spaced", index > 0);
+				this.section(host, title, help);
+			}
+		}));
+	}
+
+	// Obsidian before 1.13 calls display instead of rendering definitions.
 	display(): void {
-		const { containerEl } = this;
-		const { settings } = this.plugin;
-		containerEl.empty();
-		this.rows.clear();
+		this.containerEl.empty();
+		this.locale = getLanguage().toLowerCase().startsWith("ko") ? "ko" : "en";
 		if (this.plugin.readOnly) {
-			containerEl.createEl("p", { text: this.plugin.recoveryMessage });
+			this.containerEl.createEl("p", { text: this.plugin.recoveryMessage });
 			return;
 		}
-		this.locale = getLanguage().toLowerCase().startsWith("ko") ? "ko" : "en";
-		const section = (title: TranslationKey, help: TranslationKey) => {
-			containerEl.createEl("h3", { cls: "ati-heading", text: this.t(title) });
-			const box = containerEl.createDiv({ cls: "ati-box" });
-			box.createDiv({ cls: "ati-help", text: this.t(help) });
-			return box;
-		};
-		const display = section("display", "iconPositionDesc");
+		this.section(this.containerEl, "display", "iconPositionDesc");
+		this.section(this.containerEl, "fileTypes", "priorityHelp");
+		this.section(this.containerEl, "noteLinks", "noteLinksDesc");
+	}
+
+	private section(host: HTMLElement, title: TranslationKey, help: TranslationKey): void {
+		new Setting(host).setName(this.t(title)).setHeading().setClass("ati-heading");
+		const box = host.createDiv({ cls: "ati-box" });
+		box.createDiv({ cls: "ati-help", text: this.t(help) });
+		if (title === "display") this.displayControls(box);
+		else if (title === "fileTypes") this.typeControls(box);
+		else this.noteControls(box);
+		this.updatePreview();
+	}
+
+	private displayControls(display: HTMLElement): void {
+		const { settings } = this.plugin;
 		this.preview = display.createDiv({ cls: "ati-preview" });
 		new Setting(display).setName(this.t("iconPosition"))
 			.addDropdown(d => d.addOption("before", this.t("before")).addOption("after", this.t("after"))
@@ -198,7 +232,12 @@ export class AttachmentTypeIconsSettingTab extends PluginSettingTab {
 					settings.iconGap = value as AttachmentTypeIconsSettings["iconGap"];
 					this.changed();
 				}));
-		const types = section("fileTypes", "priorityHelp");
+	}
+
+	private typeControls(types: HTMLElement): void {
+		this.typesBox = types;
+		this.rows.clear();
+		const { settings } = this.plugin;
 		settings.rules.forEach((rule, index) => this.renderRule(types, rule, index));
 		new Setting(types).setName(this.t("addType")).setDesc(this.t("addTypeDesc"))
 			.addButton(button => button.setButtonText(this.t("addType")).setCta().onClick(() => {
@@ -208,7 +247,10 @@ export class AttachmentTypeIconsSettingTab extends PluginSettingTab {
 				this.expanded.add(id);
 				this.rebuild();
 			}));
-		const notes = section("noteLinks", "noteLinksDesc");
+	}
+
+	private noteControls(notes: HTMLElement): void {
+		const { settings } = this.plugin;
 		new Setting(notes).setName(this.t("enable"))
 			.addToggle(toggle => toggle.setValue(settings.showNoteLinks).onChange(value => {
 				settings.showNoteLinks = value;
@@ -238,13 +280,16 @@ export class AttachmentTypeIconsSettingTab extends PluginSettingTab {
 
 	private rebuild(): void {
 		void this.plugin.saveSettings();
-		this.display();
+		if (!this.typesBox) return;
+		this.typesBox.empty();
+		this.typesBox.createDiv({ cls: "ati-help", text: this.t("priorityHelp") });
+		this.typeControls(this.typesBox);
+		this.updatePreview();
 	}
 
 	private updatePreview(): void {
 		const settings = this.plugin.settings;
-		this.preview.empty();
-		this.preview.createEl("strong", { text: this.t("preview") });
+
 		const name = (rule: FileTypeRule) => this.localizedRuleName(rule) || this.t("unnamedType");
 		for (const [rule, { title, hint }] of this.rows) {
 			title.empty();
@@ -256,6 +301,11 @@ export class AttachmentTypeIconsSettingTab extends PluginSettingTab {
 			label.createSpan({ cls: "ati-meta", text: info });
 			const hints = priorityHints(settings.rules, rule, name);
 			hint.setText(hints.length ? this.t("priority") + " · " + hints.join(" / ") : "");
+		}
+		if (!this.preview) return;
+		this.preview.empty();
+		this.preview.createEl("strong", { text: this.t("preview") });
+		for (const rule of settings.rules) {
 			if (rule.enabled && rule.extensions.length) {
 				const example = this.preview.createSpan({ text: name(rule) });
 				if (rule.icon) placeIcon(example, rule.icon, settings);
@@ -274,6 +324,7 @@ export class AttachmentTypeIconsSettingTab extends PluginSettingTab {
 		const details = row.createDiv({ cls: "ati-body" });
 		const expand = (open: boolean) => {
 			details.hidden = !open;
+			row.setAttribute("data-expanded", String(open));
 			title.setAttribute("aria-expanded", String(open));
 			if (open) this.expanded.add(rule.id);
 			else this.expanded.delete(rule.id);
@@ -342,19 +393,24 @@ export class AttachmentTypeIconsSettingTab extends PluginSettingTab {
 		modal.contentEl.createEl("p", { text: [rule.extensions.join(", "), ...rule.folders].join(" · ") });
 		new Setting(modal.contentEl)
 			.addButton(b => b.setButtonText(this.t("cancel")).onClick(() => modal.close()))
-			.addButton(b => b.setButtonText(action).setWarning().onClick(() => {
-				modal.close();
-				const rules = this.plugin.settings.rules;
-				const index = rules.indexOf(rule);
-				if (index < 0) return;
-				if (rule.custom) {
-					rules.splice(index, 1);
-					this.expanded.delete(rule.id);
-				} else if (base) {
-					rules[index] = { ...rule, ...base, extensions: [...base.extensions], folders: [] };
-				}
-				this.rebuild();
-			}));
+			.addButton(b => {
+				b.setButtonText(action);
+				if (typeof b.setDestructive === "function") b.setDestructive();
+				else b.setClass("mod-warning");
+				b.onClick(() => {
+					modal.close();
+					const rules = this.plugin.settings.rules;
+					const index = rules.indexOf(rule);
+					if (index < 0) return;
+					if (rule.custom) {
+						rules.splice(index, 1);
+						this.expanded.delete(rule.id);
+					} else if (base) {
+						rules[index] = { ...rule, ...base, extensions: [...base.extensions], folders: [] };
+					}
+					this.rebuild();
+				});
+			});
 		modal.open();
 	}
 

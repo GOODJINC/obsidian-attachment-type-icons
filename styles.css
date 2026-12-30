@@ -16,12 +16,22 @@
 .attachment-type-icons-icon.ati-gap-wide { --ati-spacing: 0.45em; }
 
 
-.ati-heading {
+.setting-item.ati-heading {
+  background: transparent;
+  border: 0;
+  padding: 0;
   margin: 0 16px 10px;
   font-size: var(--font-ui-medium);
   font-weight: 600;
 }
-.ati-box + h3.ati-heading { padding-top: 28px; margin-top: 0; }
+.ati-host.setting-item {
+  display: block;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.ati-box + .setting-item.ati-heading, .ati-host.ati-spaced > .ati-heading { padding-top: 28px; margin-top: 0; }
 .ati-box {
   background: var(--background-secondary);
   border-radius: 20px;
@@ -50,7 +60,7 @@
   align-items: center;
 }
 .ati-preview, .ati-chips, .ati-entry { flex-wrap: wrap; }
-.ati-preview { color: var(--link-color); column-gap: 16px; }
+.ati-preview { color: var(--link-color); gap: 8px 16px; }
 .ati-preview strong { width: 100%; color: var(--text-normal); font-size: var(--font-ui-small); }
 .ati-rule {
   border: 1px solid var(--background-modifier-border);
@@ -58,7 +68,7 @@
   border-radius: 12px;
   margin: 10px 0;
 }
-.ati-rule:has(.ati-title[aria-expanded="true"]) { border-color: var(--interactive-accent); }
+.ati-rule[data-expanded="true"] { border-color: var(--interactive-accent); }
 .ati-head { padding: 10px 12px; }
 .ati-head > .setting-item {
   flex: none;
