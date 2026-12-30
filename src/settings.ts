@@ -1,11 +1,21 @@
-import { AbstractInputSuggest, App, getLanguage, PluginSettingTab, Setting, TextComponent } from "obsidian";
+import { renderIcon, type SavedIcon } from "./library";
+import { chooseIcon } from "./icons";
+import { placeIcon, priorityHints } from "./display";
+import { Modal, AbstractInputSuggest, App, getLanguage, PluginSettingTab, Setting, TextComponent } from "obsidian";
 import type AttachmentTypeIconsPlugin from "./main";
 
 const STRINGS = {
 	en: {
-		display: "Display",
+		display: "Display", description: "Description (optional)", find: "Find icon", enable: "Show note icons",
+		size: "Icon size", gap: "Icon spacing", normal: "Default", small: "Small", large: "Large",
+		tight: "Narrow", wide: "Wide", preview: "Preview", sample: "Project notes",
+		reset: "Restore defaults", cancel: "Cancel", add: "Add folder", remove: "Remove folder",
+		resetInfo: "Restore this type’s name, description, icon, extensions and enabled state, and clear its folder restrictions. Other types and list order stay unchanged.",
+		deleteInfo: "Only this rule will be deleted. Your files will stay in place.",
+		priority: "When both rules match, these take priority", off: "Off",
+		folderHelp: "Select a suggestion or enter one path and press Add folder. Commas are part of the folder name.",
 		iconPosition: "Icon position",
-		iconPositionDesc: "Show icons before or after the attachment link text.",
+		iconPositionDesc: "Choose where icons appear and adjust their size and spacing.",
 		before: "Before link text",
 		after: "After link text",
 		fileTypes: "File types",
@@ -27,9 +37,16 @@ const STRINGS = {
 		noteLinksDesc: "Optionally show an icon for links to Markdown notes."
 	},
 	ko: {
-		display: "표시",
+		display: "표시", description: "설명 (선택 사항)", find: "아이콘 찾기", enable: "노트 아이콘 표시",
+		size: "아이콘 크기", gap: "아이콘 간격", normal: "기본", small: "작게", large: "크게",
+		tight: "좁게", wide: "넓게", preview: "미리보기", sample: "프로젝트 노트",
+		reset: "기본값 복원", cancel: "취소", add: "폴더 추가", remove: "폴더 제거",
+		resetInfo: "이 유형의 이름, 설명, 아이콘, 확장자, 활성 상태를 처음 상태로 되돌리고 폴더 제한을 해제합니다. 다른 유형과 목록 순서는 유지됩니다.",
+		deleteInfo: "이 유형의 설정만 삭제됩니다. 실제 첨부파일은 그대로 유지됩니다.",
+		priority: "조건이 겹칠 때 먼저 적용되는 유형", off: "꺼짐",
+		folderHelp: "추천 폴더를 선택하거나 경로를 하나씩 입력한 뒤 ‘폴더 추가’를 누르세요. 쉼표도 폴더 이름에 포함됩니다.",
 		iconPosition: "아이콘 위치",
-		iconPositionDesc: "첨부파일 링크 텍스트의 앞이나 뒤에 아이콘을 표시합니다.",
+		iconPositionDesc: "첨부파일 링크에 표시할 아이콘의 위치, 크기, 간격을 조절합니다.",
 		before: "링크 텍스트 앞",
 		after: "링크 텍스트 뒤",
 		fileTypes: "파일 유형",
@@ -78,10 +95,13 @@ export interface FileTypeRule {
 export type IconPosition = "before" | "after";
 
 export interface AttachmentTypeIconsSettings {
+	savedIcons?: Record<string, SavedIcon>;
 	rules: FileTypeRule[];
 	showNoteLinks: boolean;
 	noteIcon: string;
 	iconPosition: IconPosition;
+	iconSize?: "small" | "normal" | "large";
+	iconGap?: "tight" | "normal" | "wide";
 }
 
 export const DEFAULT_SETTINGS: AttachmentTypeIconsSettings = {
@@ -102,22 +122,19 @@ export function normalizeExtensions(value: string): string[] {
 	return [...new Set(value.split(",").map((extension) => extension.trim().replace(/^\.+/, "").toLowerCase()).filter(Boolean))];
 }
 
-export function normalizeFolders(value: string): string[] {
-	return [...new Set(value.split(",").map((folder) => folder.trim().replace(/\\/g, "/").replace(/^\/+|\/+$/g, "")).filter(Boolean))];
-}
 
 class FolderSuggest extends AbstractInputSuggest<string> {
-	constructor(app: App, private inputEl: HTMLInputElement) {
-		super(app, inputEl);
+	constructor(app: App, input: HTMLInputElement, private rule: FileTypeRule, private add: (path: string) => void) {
+		super(app, input);
 		this.limit = 50;
 	}
 
 	protected getSuggestions(value: string): string[] {
-		const query = value.split(",").pop()?.trim().replace(/\\/g, "/").toLowerCase() ?? "";
-		const selected = new Set(normalizeFolders(value).map((folder) => folder.toLowerCase()));
+		const query = value.trim().replace(/\\/g, "/").toLowerCase();
+		const selected = new Set(this.rule.folders.map(folder => folder.toLowerCase()));
 		return this.app.vault.getAllFolders(false)
-			.map((folder) => folder.path)
-			.filter((path) => !selected.has(path.toLowerCase()) && path.toLowerCase().includes(query))
+			.map(folder => folder.path)
+			.filter(path => !selected.has(path.toLowerCase()) && path.toLowerCase().includes(query))
 			.sort((a, b) => a.localeCompare(b));
 	}
 
@@ -126,153 +143,253 @@ class FolderSuggest extends AbstractInputSuggest<string> {
 	}
 
 	selectSuggestion(value: string): void {
-		const parts = this.inputEl.value.split(",");
-		parts[parts.length - 1] = ` ${value}`;
-		const nextValue = parts.map((part) => part.trim()).filter(Boolean).join(", ");
-		this.setValue(nextValue);
-		this.inputEl.dispatchEvent(new Event("input"));
 		this.close();
+		this.add(value);
 	}
 }
 
 export class AttachmentTypeIconsSettingTab extends PluginSettingTab {
 	private locale: Locale = "en";
+	private expanded = new Set<string>();
+	private preview!: HTMLElement;
+	private rows = new Map<FileTypeRule, { title: HTMLElement; hint: HTMLElement }>();
 
 	constructor(app: App, private plugin: AttachmentTypeIconsPlugin) {
 		super(app, plugin);
 	}
 
+	hide(): void {
+		void this.plugin.flushSettings();
+	}
+
 	display(): void {
 		const { containerEl } = this;
+		const { settings } = this.plugin;
 		containerEl.empty();
-		this.locale = getLanguage().toLowerCase().startsWith("ko") ? "ko" : "en";
-
-		new Setting(containerEl).setName(this.t("display")).setHeading();
-		new Setting(containerEl)
-			.setName(this.t("iconPosition"))
-			.setDesc(this.t("iconPositionDesc"))
-			.addDropdown((dropdown) => dropdown
-				.addOption("before", this.t("before"))
-				.addOption("after", this.t("after"))
-				.setValue(this.plugin.settings.iconPosition)
-				.onChange(async (value) => {
-					this.plugin.settings.iconPosition = value as IconPosition;
-					await this.plugin.saveSettings();
-				}));
-
-		new Setting(containerEl).setName(this.t("fileTypes")).setHeading();
-		containerEl.createEl("p", { text: this.t("priorityHelp") });
-
-		for (const [index, rule] of this.plugin.settings.rules.entries()) {
-			const displayName = this.localizedRuleName(rule);
-			const setting = new Setting(containerEl)
-				.setName(displayName || this.t("unnamedType"))
-				.setDesc(this.localizedRuleDescription(rule))
-				.addToggle((toggle) => toggle.setValue(rule.enabled).onChange(async (value) => {
-					rule.enabled = value;
-					await this.plugin.saveSettings();
-				}));
-
-			setting.addExtraButton((button) => button
-				.setIcon("arrow-up")
-				.setTooltip(this.t("moveUp"))
-				.setDisabled(index === 0)
-				.onClick(async () => this.moveRule(index, -1)));
-			setting.addExtraButton((button) => button
-				.setIcon("arrow-down")
-				.setTooltip(this.t("moveDown"))
-				.setDisabled(index === this.plugin.settings.rules.length - 1)
-				.onClick(async () => this.moveRule(index, 1)));
-
-			if (rule.custom) {
-				setting.addExtraButton((button) => button
-					.setIcon("trash-2")
-					.setTooltip(this.t("deleteType"))
-					.onClick(async () => {
-						this.plugin.settings.rules = this.plugin.settings.rules.filter((candidate) => candidate.id !== rule.id);
-						await this.plugin.saveSettings();
-						this.display();
-					}));
-			}
-
-			setting.controlEl.addClass("attachment-type-icons-rule-fields");
-			this.addTextField(setting, this.t("name"), displayName, "Ebooks", async (value) => {
-				rule.name = value.trim();
-				setting.setName(rule.name || this.t("unnamedType"));
-				await this.plugin.saveSettings();
-			}, "is-name");
-			this.addTextField(setting, this.t("icon"), rule.icon, "📚", async (value) => {
-				rule.icon = value.trim();
-				await this.plugin.saveSettings();
-			}, "is-icon");
-			this.addTextField(setting, this.t("extensions"), rule.extensions.join(", "), "epub, mobi, pdf", async (value) => {
-				rule.extensions = normalizeExtensions(value);
-				await this.plugin.saveSettings();
-			}, "is-extensions");
-			this.addFolderField(setting, rule);
+		this.rows.clear();
+		if (this.plugin.readOnly) {
+			containerEl.createEl("p", { text: this.plugin.recoveryMessage });
+			return;
 		}
-
-		new Setting(containerEl)
-			.setName(this.t("addType"))
-			.setDesc(this.t("addTypeDesc"))
-			.addButton((button) => button
-				.setButtonText(this.t("addType"))
-				.setCta()
-				.onClick(async () => {
-					this.plugin.settings.rules.push({
-						id: `custom-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-						name: this.t("newType"),
-						description: this.t("customType"),
-						enabled: true,
-						icon: "📎",
-						extensions: [],
-						folders: [],
-						custom: true
-					});
-					await this.plugin.saveSettings();
-					this.display();
+		this.locale = getLanguage().toLowerCase().startsWith("ko") ? "ko" : "en";
+		const section = (title: TranslationKey, help: TranslationKey) => {
+			containerEl.createEl("h3", { cls: "ati-heading", text: this.t(title) });
+			const box = containerEl.createDiv({ cls: "ati-box" });
+			box.createDiv({ cls: "ati-help", text: this.t(help) });
+			return box;
+		};
+		const display = section("display", "iconPositionDesc");
+		this.preview = display.createDiv({ cls: "ati-preview" });
+		new Setting(display).setName(this.t("iconPosition"))
+			.addDropdown(d => d.addOption("before", this.t("before")).addOption("after", this.t("after"))
+				.setValue(settings.iconPosition).onChange(value => {
+					settings.iconPosition = value as IconPosition;
+					this.changed();
 				}));
-
-		new Setting(containerEl)
-			.setName(this.t("noteLinks"))
-			.setDesc(this.t("noteLinksDesc"))
-			.addToggle((toggle) => toggle.setValue(this.plugin.settings.showNoteLinks).onChange(async (value) => {
-				this.plugin.settings.showNoteLinks = value;
-				await this.plugin.saveSettings();
-			}))
-			.addText((text) => text.setPlaceholder("📝").setValue(this.plugin.settings.noteIcon).onChange(async (value) => {
-				this.plugin.settings.noteIcon = value.trim();
-				await this.plugin.saveSettings();
+		new Setting(display).setName(this.t("size"))
+			.addDropdown(d => d.addOption("small", this.t("small")).addOption("normal", this.t("normal"))
+				.addOption("large", this.t("large")).setValue(settings.iconSize ?? "normal").onChange(value => {
+					settings.iconSize = value as AttachmentTypeIconsSettings["iconSize"];
+					this.changed();
+				}));
+		new Setting(display).setName(this.t("gap"))
+			.addDropdown(d => d.addOption("tight", this.t("tight")).addOption("normal", this.t("normal"))
+				.addOption("wide", this.t("wide")).setValue(settings.iconGap ?? "normal").onChange(value => {
+					settings.iconGap = value as AttachmentTypeIconsSettings["iconGap"];
+					this.changed();
+				}));
+		const types = section("fileTypes", "priorityHelp");
+		settings.rules.forEach((rule, index) => this.renderRule(types, rule, index));
+		new Setting(types).setName(this.t("addType")).setDesc(this.t("addTypeDesc"))
+			.addButton(button => button.setButtonText(this.t("addType")).setCta().onClick(() => {
+				const id = `custom-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+				settings.rules.push({ id, name: this.t("newType"), description: this.t("customType"),
+					enabled: true, icon: "📎", extensions: [], folders: [], custom: true });
+				this.expanded.add(id);
+				this.rebuild();
 			}));
+		const notes = section("noteLinks", "noteLinksDesc");
+		new Setting(notes).setName(this.t("enable"))
+			.addToggle(toggle => toggle.setValue(settings.showNoteLinks).onChange(value => {
+				settings.showNoteLinks = value;
+				this.changed();
+			}));
+		let noteInput: TextComponent;
+		const setNote = (value: string) => {
+			settings.noteIcon = value.trim();
+			this.changed();
+		};
+		new Setting(notes).setName(this.t("icon"))
+			.addText(text => {
+				noteInput = text.setPlaceholder("📝").setValue(settings.noteIcon).onChange(setNote);
+			})
+			.addButton(button => button.setButtonText(this.t("find")).onClick(() =>
+				chooseIcon(this.plugin, this.locale === "ko", ["md"], icon => {
+					noteInput.setValue(icon);
+					setNote(icon);
+				})));
+		this.updatePreview();
 	}
 
-	private addTextField(setting: Setting, label: string, value: string, placeholder: string, onChange: (value: string) => Promise<void>, className: string): void {
-		const field = setting.controlEl.createDiv({ cls: `attachment-type-icons-field ${className}` });
-		field.createEl("label", { text: label });
-		const input = new TextComponent(field);
-		input.setPlaceholder(placeholder).setValue(value).onChange(onChange);
+	private changed(refresh = true): void {
+		this.updatePreview();
+		this.plugin.scheduleSave(refresh);
 	}
 
-	private addFolderField(setting: Setting, rule: FileTypeRule): void {
-		const field = setting.controlEl.createDiv({ cls: "attachment-type-icons-field is-folders" });
-		field.createEl("label", { text: this.t("folders") });
-		const input = new TextComponent(field)
-			.setPlaceholder(this.t("folderPlaceholder"))
-			.setValue(rule.folders.join(", "))
-			.onChange(async (value) => {
-				rule.folders = normalizeFolders(value);
-				await this.plugin.saveSettings();
-			});
-		new FolderSuggest(this.app, input.inputEl);
-	}
-
-	private async moveRule(index: number, direction: -1 | 1): Promise<void> {
-		const destination = index + direction;
-		if (destination < 0 || destination >= this.plugin.settings.rules.length) return;
-		const rules = this.plugin.settings.rules;
-		[rules[index], rules[destination]] = [rules[destination], rules[index]];
-		await this.plugin.saveSettings();
+	private rebuild(): void {
+		void this.plugin.saveSettings();
 		this.display();
+	}
+
+	private updatePreview(): void {
+		const settings = this.plugin.settings;
+		this.preview.empty();
+		this.preview.createEl("strong", { text: this.t("preview") });
+		const name = (rule: FileTypeRule) => this.localizedRuleName(rule) || this.t("unnamedType");
+		for (const [rule, { title, hint }] of this.rows) {
+			title.empty();
+			const symbol = title.createSpan({ cls: "ati-symbol", text: rule.icon || "·" });
+			renderIcon(symbol, rule.icon, settings.savedIcons?.[rule.icon]);
+			const label = title.createSpan({ cls: "ati-label" });
+			label.createSpan({ text: name(rule) });
+			const info = [rule.enabled ? "" : this.t("off"), rule.extensions.join(", ")].filter(Boolean).join(" · ");
+			label.createSpan({ cls: "ati-meta", text: info });
+			const hints = priorityHints(settings.rules, rule, name);
+			hint.setText(hints.length ? this.t("priority") + " · " + hints.join(" / ") : "");
+			if (rule.enabled && rule.extensions.length) {
+				const example = this.preview.createSpan({ text: name(rule) });
+				if (rule.icon) placeIcon(example, rule.icon, settings);
+			}
+		}
+		if (settings.showNoteLinks) {
+			const sample = this.preview.createSpan({ text: this.t("sample") });
+			if (settings.noteIcon) placeIcon(sample, settings.noteIcon, settings);
+		}
+	}
+
+	private renderRule(parent: HTMLElement, rule: FileTypeRule, index: number): void {
+		const row = parent.createDiv({ cls: "ati-rule" });
+		const head = row.createDiv({ cls: "ati-head" });
+		const title = head.createEl("button", { cls: "ati-title" });
+		const details = row.createDiv({ cls: "ati-body" });
+		const expand = (open: boolean) => {
+			details.hidden = !open;
+			title.setAttribute("aria-expanded", String(open));
+			if (open) this.expanded.add(rule.id);
+			else this.expanded.delete(rule.id);
+		};
+		expand(this.expanded.has(rule.id));
+		title.onclick = () => expand(details.hidden);
+		const hint = details.createDiv({ cls: "ati-hint" });
+		this.rows.set(rule, { title, hint });
+		const rules = this.plugin.settings.rules;
+		const controls = new Setting(head)
+			.addToggle(toggle => toggle.setValue(rule.enabled).onChange(value => {
+				rule.enabled = value;
+				this.changed();
+			}));
+		for (const offset of [-1, 1]) {
+			const target = index + offset;
+			controls.addExtraButton(button => button.setIcon(offset < 0 ? "arrow-up" : "arrow-down")
+				.setTooltip(this.t(offset < 0 ? "moveUp" : "moveDown")).setDisabled(!rules[target])
+				.onClick(() => {
+					if (!rules[target]) return;
+					[rules[index], rules[target]] = [rules[target], rules[index]];
+					this.rebuild();
+				}));
+		}
+		const base = DEFAULT_SETTINGS.rules.find(item => item.id === rule.id);
+		const fields = details.createDiv({ cls: "attachment-type-icons-rule-fields" });
+		const field = (key: "name" | "icon" | "extensions" | "description", value: string, placeholder: string) => {
+			const wrap = fields.createDiv({ cls: "attachment-type-icons-field is-" + key });
+			wrap.createEl("label", { text: this.t(key) });
+			const entry = wrap.createDiv({ cls: "ati-input" });
+			const input = new TextComponent(entry).setPlaceholder(placeholder).setValue(value).onChange(next => {
+				if (key === "extensions") rule.extensions = normalizeExtensions(next);
+				else rule[key] = next.trim();
+				this.changed(key !== "name" && key !== "description");
+			});
+			input.inputEl.setAttribute("aria-label", this.t(key));
+			if (key === "icon") {
+				entry.createEl("button", { text: this.t("find") }).onclick = () =>
+					chooseIcon(this.plugin, this.locale === "ko", rule.extensions, icon => {
+						input.setValue(icon);
+						rule.icon = icon;
+						this.changed();
+					});
+			}
+		};
+		field("name", this.localizedRuleName(rule), "Ebooks");
+		field("icon", rule.icon, "📚");
+		field("extensions", rule.extensions.join(", "), "epub, mobi, pdf");
+		field("description", this.localizedRuleDescription(rule), "");
+		this.addFolderField(fields, rule);
+		if (rule.custom || base) {
+			const footer = details.createDiv({ cls: "ati-footer" });
+			const action = footer.createEl("button", {
+				cls: rule.custom ? "ati-delete" : "ati-reset",
+				text: this.t(rule.custom ? "deleteType" : "reset")
+			});
+			action.onclick = () => this.confirmRule(rule, base);
+		}
+	}
+
+	private confirmRule(rule: FileTypeRule, base?: FileTypeRule): void {
+		const modal = new Modal(this.app);
+		const action = this.t(rule.custom ? "deleteType" : "reset");
+		modal.titleEl.setText(action + " · " + (this.localizedRuleName(rule) || this.t("unnamedType")));
+		modal.contentEl.createEl("p", { text: this.t(rule.custom ? "deleteInfo" : "resetInfo") });
+		modal.contentEl.createEl("p", { text: [rule.extensions.join(", "), ...rule.folders].join(" · ") });
+		new Setting(modal.contentEl)
+			.addButton(b => b.setButtonText(this.t("cancel")).onClick(() => modal.close()))
+			.addButton(b => b.setButtonText(action).setWarning().onClick(() => {
+				modal.close();
+				const rules = this.plugin.settings.rules;
+				const index = rules.indexOf(rule);
+				if (index < 0) return;
+				if (rule.custom) {
+					rules.splice(index, 1);
+					this.expanded.delete(rule.id);
+				} else if (base) {
+					rules[index] = { ...rule, ...base, extensions: [...base.extensions], folders: [] };
+				}
+				this.rebuild();
+			}));
+		modal.open();
+	}
+
+	private addFolderField(fields: HTMLElement, rule: FileTypeRule): void {
+		const field = fields.createDiv({ cls: "attachment-type-icons-field is-folders" });
+		field.createEl("label", { text: this.t("folders") });
+		const chips = field.createDiv({ cls: "ati-chips" });
+		const draw = () => {
+			chips.empty();
+			rule.folders.forEach((path, index) => {
+				const chip = chips.createEl("button", { text: path + " ×" });
+				chip.setAttribute("aria-label", this.t("remove") + " " + path);
+				chip.onclick = () => {
+					rule.folders.splice(index, 1);
+					draw();
+					this.changed();
+				};
+			});
+		};
+		draw();
+		const entry = field.createDiv({ cls: "ati-entry" });
+		const input = new TextComponent(entry).setPlaceholder(this.t("folderPlaceholder"));
+		input.inputEl.setAttribute("aria-label", this.t("folders"));
+		const add = (value: string) => {
+			const path = value.trim().replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+			if (!path) return;
+			input.setValue("");
+			if (rule.folders.some(item => item.toLowerCase() === path.toLowerCase())) return;
+			rule.folders.push(path);
+			draw();
+			this.changed();
+		};
+		new FolderSuggest(this.app, input.inputEl, rule, add);
+		entry.createEl("button", { text: this.t("add") }).onclick = () => add(input.getValue());
+		field.createEl("small", { text: this.t("folderHelp") });
 	}
 
 	private localizedRuleName(rule: FileTypeRule): string {
@@ -284,8 +401,8 @@ export class AttachmentTypeIconsSettingTab extends PluginSettingTab {
 
 	private localizedRuleDescription(rule: FileTypeRule): string {
 		const builtIn = BUILT_IN_TEXT[rule.id];
-		if (builtIn) return builtIn[this.locale].description;
-		if (rule.custom) return this.t("customType");
+		if (builtIn && [builtIn.en.description, builtIn.ko.description].includes(rule.description)) return builtIn[this.locale].description;
+		if (rule.custom && (rule.description === STRINGS.ko.customType || rule.description === STRINGS.en.customType)) return this.t("customType");
 		return rule.description;
 	}
 

@@ -27,6 +27,7 @@ jobs:
           npm ci
           npm run check
           npm run build
+          npm test
 
       - name: Attest release assets
         uses: actions/attest@v4
@@ -40,7 +41,12 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           tag="${GITHUB_REF#refs/tags/}"
+          notes=()
+          if [[ -f "release-notes/$tag.md" ]]; then
+            notes=(--notes-file "release-notes/$tag.md")
+          fi
           gh release create "$tag" \
+            "${notes[@]}" \
             --title="$tag" \
             --draft \
             main.js manifest.json styles.css

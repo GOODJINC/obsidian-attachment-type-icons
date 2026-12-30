@@ -73,6 +73,24 @@ The settings page follows Obsidian's app language. Korean is shown when Obsidian
 
 Use **Add file type** to create a type such as `Ebooks` with the `📚` icon and `epub, mobi, pdf` extensions. Custom types can also be deleted from the settings page.
 
+### Online icons and offline storage in v1.3.1
+
+Open **Find icon → Online**, select a collection, enter a keyword and press Search or Enter. Only explicit searches contact api.iconify.design with the query, collection filter and resulting icon IDs. Common Korean terms are translated locally. Vault paths and note contents are not automatically sent. Avoid entering private data.
+
+Only [Tabler Icons](https://github.com/tabler/tabler-icons) (MIT) and [Material Symbols](https://github.com/google/material-design-icons) (Apache-2.0) and [Fluent Emoji](https://github.com/microsoft/fluentui-emoji) (MIT) are supported. Fluent Emoji names are searched locally using the collection index. Combined search balances up to 48 results across collections. See **Licenses** for notices and full terms.
+
+Selecting an icon saves its SVG, source ID and license in data.json. Sync that file to use saved icons on another device. **Saved** works offline and sorts favorites and recent selections within each collection. In-use and starred icons cannot be removed.
+
+### Using the settings
+
+- Use the switch and arrows on a collapsed row to enable or reorder a type. Expand it to edit or clear its description.
+- Choose **Find icon** for offline suggestions based on extensions, or search the built-in emoji collection in English or Korean. Manual input is still available.
+
+- Preview enabled types while adjusting icon position, size and spacing. Defaults preserve the previous appearance.
+- Expand a type to edit it and see which rules take priority when conditions overlap.
+- Select a folder suggestion or enter one path and click **Add folder**. Commas are part of the path. Remove individual folders with ×. Removing the last folder makes the rule apply everywhere.
+- The **Restore defaults** button restores a built-in type’s name, icon, extensions and enabled state, and clears its folders without changing its list position. The **Delete file type** button deletes a custom rule. Both actions require confirmation and leave attachments untouched.
+
 ### How matching priority works
 
 Rules are selected in this order:
